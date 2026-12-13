@@ -35,8 +35,6 @@ check-cfg = [
     'cfg(foundations_generic_telemetry_wrapper)',
     # for docs.rs builds only
     'cfg(foundations_docsrs)',
-    # slog feature
-    'cfg(integer128)',
 ]
 
 [workspace.dependencies]

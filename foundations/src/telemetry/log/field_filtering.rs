@@ -174,12 +174,10 @@ impl<F: Filter> Serializer for FieldFilteringSerializer<'_, F> {
         filter!(self.emit_f64(key, val))
     }
 
-    #[cfg(integer128)]
     fn emit_u128(&mut self, key: Key, val: u128) -> slog::Result {
         filter!(self.emit_u128(key, val))
     }
 
-    #[cfg(integer128)]
     fn emit_i128(&mut self, key: Key, val: i128) -> slog::Result {
         filter!(self.emit_i128(key, val))
     }
@@ -202,5 +200,56 @@ impl<F: Filter> Serializer for FieldFilteringSerializer<'_, F> {
         }
 
         self.inner.emit_none(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::telemetry::log::field_dedup::FieldDedupFilterFactory;
+
+    #[derive(Clone, Default)]
+    struct Output(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Output {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn keeps_128_bit_integers_as_json_numbers() {
+        let output = Output::default();
+        let json = Mutex::new(slog_json::Json::default(output.clone())).fuse();
+        let drain = FieldFilteringDrain::new(json, FieldDedupFilterFactory);
+        let logger = slog::Logger::root(drain.fuse(), slog::o!("context" => 1u128));
+
+        slog::info!(logger, "test"; "unsigned" => u128::MAX, "signed" => i128::MIN);
+
+        let line = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        let value = |key: &str| {
+            let start = line.find(&format!("\"{key}\":")).unwrap() + key.len() + 3;
+            line[start..].split([',', '}']).next().unwrap().to_owned()
+        };
+
+        assert_eq!(value("context"), "1", "{line}");
+        assert_eq!(
+            value("unsigned"),
+            "340282366920938463463374607431768211455",
+            "{line}"
+        );
+        assert_eq!(
+            value("signed"),
+            "-170141183460469231731687303715884105728",
+            "{line}"
+        );
     }
 }
